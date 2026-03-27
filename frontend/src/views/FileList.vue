@@ -27,6 +27,7 @@
         <div class="toolbar-actions-left">
           <button class="toolbar-btn primary" @click="showUploadDialogHandler">Upload</button>
           <button class="toolbar-btn primary" @click="showNewFolderDialogHandler">New Folder</button>
+          <button class="toolbar-btn ghost" @click="openAiPanel">科研问答</button>
         </div>
       </div>
       <div class="toolbar-actions">
@@ -106,6 +107,81 @@
       </div>
     </div>
 
+    <div v-if="showAiPanel" class="workspace-modal-overlay" @click="closeAiPanel">
+      <div class="workspace-modal" @click.stop>
+        <div class="ai-modal">
+          <div class="ai-modal-header">
+            <h3>科研问答</h3>
+            <button class="ai-close" @click="closeAiPanel">×</button>
+          </div>
+
+          <div class="ai-form">
+            <div class="ai-row">
+              <label>Project</label>
+              <select v-model="aiSelectedProject" class="ai-select">
+                <option value="">(All accessible)</option>
+                <option v-for="p in aiProjects" :key="p" :value="p">{{ p }}</option>
+              </select>
+            </div>
+            <div class="ai-row">
+              <label>Question</label>
+              <textarea v-model="aiQuestion" class="ai-textarea" rows="3" placeholder="Ask about project materials, SOPs, or deliverables..." />
+            </div>
+
+            <div class="ai-actions">
+              <button class="toolbar-btn primary" @click="submitAiQuery" :disabled="aiIsQuerying || !aiQuestion.trim()">
+                {{ aiIsQuerying ? 'Working…' : '提问' }}
+              </button>
+              <button class="toolbar-btn ghost" @click="closeAiPanel" :disabled="aiIsQuerying">Close</button>
+            </div>
+
+            <p v-if="aiError" class="ncbi-error">{{ aiError }}</p>
+          </div>
+
+          <div v-if="aiAnswer" class="ai-result">
+            <h4>Answer Summary</h4>
+            <div class="ai-answer">{{ aiAnswer }}</div>
+          </div>
+
+          <div v-if="aiCitations.length" class="ai-citations">
+            <div class="ai-citations-header">
+              <h4>依据文件</h4>
+              <div class="ai-export-meta">
+                <span>待导出：{{ exportQueue.length }}</span>
+                <button class="toolbar-btn primary" @click="exportAiManifest" :disabled="exportIsSubmitting || exportQueue.length === 0">
+                  {{ exportIsSubmitting ? 'Exporting…' : '导出相关资料清单' }}
+                </button>
+              </div>
+            </div>
+            <div class="ai-citation-item" v-for="c in aiCitations" :key="c.file_id">
+              <div class="ai-citation-main">
+                <div class="ai-citation-name">{{ c.name }}</div>
+                <div class="ai-citation-sub">{{ c.project || '' }}</div>
+                <div v-if="c.snippet" class="ai-citation-snippet">{{ c.snippet }}</div>
+              </div>
+              <div class="ai-citation-actions">
+                <button class="toolbar-btn ghost" @click="openCitationPreview(c)">预览</button>
+                <button class="toolbar-btn ghost" @click="toggleExportQueue(c)">
+                  {{ isInExportQueue(c.file_id) ? '移除清单' : '加入清单' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="exportResult && exportResult.length" class="ai-export-result">
+            <h4>Manifest</h4>
+            <div class="ai-manifest-list">
+              <a v-for="item in exportResult" :key="item.file_id" class="ai-manifest-item" :href="item.download_url" target="_blank">
+                {{ item.name }}
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <FilePreviewModal v-if="aiShowPreviewModal" :file="aiPreviewFile" @close="closeAiPreview" />
+
     <Transition name="workspace-toast">
       <div v-if="successMessage" class="workspace-toast">
         <div class="toast-content">
@@ -125,6 +201,7 @@ import { useFilesStore } from '../stores/files'
 import axios from 'axios'
 import FolderTree from '../components/FolderTree.vue'
 import FileDisplay from '../components/FileDisplay.vue'
+import FilePreviewModal from '../components/FilePreviewModal.vue'
 import EnhancedUploadDialog from '../components/EnhancedUploadDialog.vue'
 import NewFolderDialog from '../components/NewFolderDialog.vue'
 
@@ -133,6 +210,7 @@ export default {
   components: {
     FolderTree,
     FileDisplay,
+    FilePreviewModal,
     EnhancedUploadDialog,
     NewFolderDialog
   },
@@ -146,6 +224,19 @@ export default {
     const ncbiUrl = ref('')
     const ncbiIsSubmitting = ref(false)
     const ncbiError = ref('')
+    const showAiPanel = ref(false)
+    const aiProjects = ref([])
+    const aiSelectedProject = ref('')
+    const aiQuestion = ref('')
+    const aiIsQuerying = ref(false)
+    const aiAnswer = ref('')
+    const aiCitations = ref([])
+    const aiError = ref('')
+    const exportQueue = ref([])
+    const exportIsSubmitting = ref(false)
+    const exportResult = ref([])
+    const aiShowPreviewModal = ref(false)
+    const aiPreviewFile = ref(null)
 
     const isLoading = computed(() => filesStore.isLoading)
     const error = computed(() => filesStore.error)
@@ -273,6 +364,118 @@ export default {
       }
     }
 
+    const openAiPanel = async () => {
+      showAiPanel.value = true
+      aiError.value = ''
+      exportResult.value = []
+      exportQueue.value = []
+      if (!aiProjects.value.length) {
+        try {
+          const res = await axios.get('/api/files/facets/')
+          const projects = (res.data?.facets?.project || []).map(x => x.project).filter(Boolean)
+          aiProjects.value = Array.from(new Set(projects))
+        } catch (err) {
+          aiProjects.value = []
+        }
+      }
+    }
+
+    const closeAiPanel = () => {
+      if (aiIsQuerying.value || exportIsSubmitting.value) return
+      showAiPanel.value = false
+    }
+
+    const normalizeCitations = async (data) => {
+      const list = data?.citations
+      if (Array.isArray(list) && list.length) {
+        return list
+      }
+      const ids = data?.cited_file_ids || []
+      if (!Array.isArray(ids) || !ids.length) return []
+      const files = await Promise.all(ids.map(async (id) => {
+        try {
+          const res = await axios.get(`/api/files/${id}/`)
+          const f = res.data || {}
+          return {
+            file_id: f.id,
+            name: f.title || f.original_filename || `file_${f.id}`,
+            project: f.project || '',
+            snippet: (f.description || '').slice(0, 400),
+            preview_url: `/api/files/${f.id}/preview/`
+          }
+        } catch (err) {
+          return null
+        }
+      }))
+      return files.filter(Boolean)
+    }
+
+    const submitAiQuery = async () => {
+      aiError.value = ''
+      aiAnswer.value = ''
+      aiCitations.value = []
+      exportResult.value = []
+      exportQueue.value = []
+      aiIsQuerying.value = true
+      try {
+        const payload = { project_id: aiSelectedProject.value, query: aiQuestion.value.trim() }
+        const res = await axios.post('/api/ai/query', payload)
+        aiAnswer.value = res.data?.answer_summary || res.data?.answer || ''
+        aiCitations.value = await normalizeCitations(res.data)
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Query failed'
+      } finally {
+        aiIsQuerying.value = false
+      }
+    }
+
+    const isInExportQueue = (fileId) => {
+      return exportQueue.value.includes(fileId)
+    }
+
+    const toggleExportQueue = (citation) => {
+      const fileId = citation?.file_id
+      if (!fileId) return
+      if (exportQueue.value.includes(fileId)) {
+        exportQueue.value = exportQueue.value.filter(x => x !== fileId)
+      } else {
+        exportQueue.value = [...exportQueue.value, fileId]
+      }
+    }
+
+    const exportAiManifest = async () => {
+      exportIsSubmitting.value = true
+      aiError.value = ''
+      exportResult.value = []
+      try {
+        const payload = { project_id: aiSelectedProject.value, selected_file_ids: exportQueue.value }
+        const res = await axios.post('/api/ai/export-manifest', payload)
+        exportResult.value = Array.isArray(res.data?.manifest) ? res.data.manifest : []
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Export failed'
+      } finally {
+        exportIsSubmitting.value = false
+      }
+    }
+
+    const openCitationPreview = async (citation) => {
+      const fileId = citation?.file_id
+      if (!fileId) return
+      aiError.value = ''
+      try {
+        const res = await axios.get(`/api/files/${fileId}/`)
+        aiPreviewFile.value = res.data
+        aiShowPreviewModal.value = true
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Failed to open preview'
+      }
+    }
+
+    const closeAiPreview = () => {
+      aiShowPreviewModal.value = false
+      aiPreviewFile.value = null
+    }
+
     const applyWorkspaceLayout = () => {
       nextTick(() => {
         const main = document.querySelector('main.container')
@@ -317,6 +520,8 @@ export default {
       successMessage,
       currentFolderId,
       breadcrumbPath,
+      breadcrumbRef,
+      showBreadcrumbEllipsis,
       viewMode,
       currentFilesCount,
       currentFoldersCount,
@@ -338,7 +543,29 @@ export default {
       ncbiError,
       openNcbiDialog,
       closeNcbiDialog,
-      submitNcbiDownload
+      submitNcbiDownload,
+      showAiPanel,
+      aiProjects,
+      aiSelectedProject,
+      aiQuestion,
+      aiIsQuerying,
+      aiAnswer,
+      aiCitations,
+      aiError,
+      exportQueue,
+      exportIsSubmitting,
+      exportResult,
+      aiShowPreviewModal,
+      aiPreviewFile,
+      openAiPanel,
+      closeAiPanel,
+      submitAiQuery,
+      isInExportQueue,
+      toggleExportQueue,
+      exportAiManifest,
+      openCitationPreview,
+      closeAiPreview,
+      measureBreadcrumb
     }
   }
 }
@@ -762,6 +989,184 @@ export default {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
+}
+
+.ai-modal {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ai-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ai-modal-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.ai-close {
+  border: none;
+  background: transparent;
+  font-size: 22px;
+  color: rgba(17, 24, 39, 0.7);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.ai-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ai-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-row label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ai-select,
+.ai-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(27, 44, 72, 0.18);
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  outline: none;
+}
+
+.ai-select:focus,
+.ai-textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(58, 126, 185, 0.15);
+}
+
+.ai-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.ai-result {
+  padding-top: 8px;
+  border-top: 1px solid rgba(27, 44, 72, 0.08);
+}
+
+.ai-result h4,
+.ai-citations h4,
+.ai-export-result h4 {
+  margin: 0 0 8px 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.ai-answer {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.ai-citations {
+  padding-top: 10px;
+  border-top: 1px solid rgba(27, 44, 72, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-citations-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-export-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.ai-citation-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(27, 44, 72, 0.08);
+  border-radius: 12px;
+  background: rgba(58, 126, 185, 0.04);
+}
+
+.ai-citation-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.ai-citation-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.ai-citation-snippet {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(17, 24, 39, 0.85);
+  white-space: pre-wrap;
+}
+
+.ai-citation-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.ai-export-result {
+  padding-top: 10px;
+  border-top: 1px solid rgba(27, 44, 72, 0.08);
+}
+
+.ai-manifest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-manifest-item {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid rgba(27, 44, 72, 0.12);
+  border-radius: 12px;
+  text-decoration: none;
+  color: var(--text-primary);
+}
+
+.ai-manifest-item:hover {
+  border-color: rgba(58, 126, 185, 0.35);
+  background: rgba(58, 126, 185, 0.06);
 }
 
 .workspace-toast {

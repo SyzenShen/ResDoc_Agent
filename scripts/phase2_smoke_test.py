@@ -4,12 +4,13 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 import django
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'file_project.settings')
+os.environ.setdefault('DB_ENGINE', 'django.db.backends.sqlite3')
 django.setup()
 
 from django.contrib.auth import get_user_model
 from rag_connector.models import DocumentKnowledgeBinding
 from rag_connector.services import ragflow_client
-from rag_connector.services.manifest_utils import build_paths_for_files
+from rag_connector.services.manifest_utils import build_manifest_items_for_files
 from file_upload.models import File
 
 def run():
@@ -31,8 +32,8 @@ def run():
     print('upload:', up)
     q = ragflow_client.query_dataset(['demo'], 'hello', limit=3)
     print('query:', q)
-    paths = build_paths_for_files([f])
-    print('manifest paths:', paths)
+    manifest = build_manifest_items_for_files([f])
+    print('manifest:', manifest)
 
 if __name__ == '__main__':
     run()

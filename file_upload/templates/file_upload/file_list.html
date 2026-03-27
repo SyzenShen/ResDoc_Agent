@@ -19,7 +19,7 @@
                 {{ file.original_filename|default:file.file.name }}
             </a>
         </td>
-        <td>{{ file.file.size | filesizeformat }}</td>
+        <td>{% if file.file_size %}{{ file.file_size | filesizeformat }}{% else %}-{% endif %}</td>
         <td>{{ file.upload_method }}</td>
     </tr>
     {% endfor %}

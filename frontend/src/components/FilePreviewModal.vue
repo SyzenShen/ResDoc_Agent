@@ -148,6 +148,57 @@
           </div>
         </div>
 
+        <div class="ai-panel">
+          <div class="ai-panel-header">
+            <h4 class="ai-title">知识解读</h4>
+            <div class="ai-actions">
+              <button class="action-btn ai-btn" @click="syncToKnowledgeBase" :disabled="aiIsSyncing">
+                {{ aiIsSyncing ? 'Syncing…' : '送入知识库' }}
+              </button>
+              <button class="action-btn ai-btn secondary" @click="refreshSyncStatus" :disabled="aiIsRefreshing">
+                {{ aiIsRefreshing ? 'Refreshing…' : '查看同步状态' }}
+              </button>
+              <button class="action-btn ai-btn secondary" @click="interpretThisDoc" :disabled="aiIsInterpreting">
+                {{ aiIsInterpreting ? 'Working…' : 'AI解读本文档' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="ai-dataset">
+            <label>Dataset:</label>
+            <input v-model="aiDatasetName" class="ai-input" type="text" />
+          </div>
+
+          <div v-if="aiBinding" class="ai-status">
+            <div class="ai-status-row">
+              <span class="k">parse_status</span>
+              <span class="v">{{ aiBinding.parse_status }}</span>
+            </div>
+            <div class="ai-status-row">
+              <span class="k">dataset_name</span>
+              <span class="v">{{ aiBinding.dataset_name }}</span>
+            </div>
+            <div class="ai-status-row">
+              <span class="k">last_synced_at</span>
+              <span class="v">{{ formatDate(aiBinding.last_synced_at) }}</span>
+            </div>
+            <div v-if="aiBinding.last_error" class="ai-error">
+              {{ aiBinding.last_error }}
+            </div>
+          </div>
+          <div v-else class="ai-status ai-muted">
+            No sync record yet.
+          </div>
+
+          <div v-if="aiInterpretation" class="ai-answer">
+            <h5 class="ai-answer-title">Answer Summary</h5>
+            <div class="ai-answer-text">{{ aiInterpretation }}</div>
+          </div>
+          <div v-if="aiError" class="ai-error">
+            {{ aiError }}
+          </div>
+        </div>
+
         <!-- Extracted Metadata -->
         <div v-if="file.extracted_metadata && Object.keys(file.extracted_metadata).length > 0" class="extracted-metadata">
           <h4>Automatically Extracted Metadata</h4>
@@ -173,6 +224,7 @@
 <script>
 import { ref, onMounted, computed } from 'vue'
 import { useFilesStore } from '../stores/files'
+import axios from 'axios'
 
 export default {
   name: 'FilePreviewModal',
@@ -189,6 +241,13 @@ export default {
     const isLoading = ref(true)
     const previewData = ref(null)
     const error = ref(null)
+    const aiDatasetName = ref(`file-${props.file.id}`)
+    const aiBinding = ref(null)
+    const aiError = ref('')
+    const aiIsRefreshing = ref(false)
+    const aiIsSyncing = ref(false)
+    const aiIsInterpreting = ref(false)
+    const aiInterpretation = ref('')
     
     const closeModal = () => {
       emit('close')
@@ -233,6 +292,7 @@ export default {
     }
     
     const formatDate = (dateString) => {
+      if (!dateString) return ''
       return new Date(dateString).toLocaleDateString('en-US', {
         year: 'numeric',
         month: 'short',
@@ -241,9 +301,65 @@ export default {
         minute: '2-digit'
       })
     }
+
+    const refreshSyncStatus = async () => {
+      aiError.value = ''
+      aiIsRefreshing.value = true
+      try {
+        const res = await axios.get('/api/ai/bindings', { params: { file_id: props.file.id } })
+        const list = Array.isArray(res.data) ? res.data : []
+        aiBinding.value = list.length ? list[0] : null
+        if (aiBinding.value?.dataset_name) {
+          aiDatasetName.value = aiBinding.value.dataset_name
+        }
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Failed to fetch sync status'
+      } finally {
+        aiIsRefreshing.value = false
+      }
+    }
+
+    const syncToKnowledgeBase = async () => {
+      aiError.value = ''
+      aiIsSyncing.value = true
+      try {
+        const payload = { file_id: props.file.id, dataset_name: aiDatasetName.value.trim(), parse_type: 'auto' }
+        const res = await axios.post('/api/ai/sync-document', payload)
+        aiBinding.value = res.data || null
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Sync failed'
+      } finally {
+        aiIsSyncing.value = false
+      }
+    }
+
+    const interpretThisDoc = async () => {
+      aiError.value = ''
+      aiInterpretation.value = ''
+      aiIsInterpreting.value = true
+      try {
+        if (!aiBinding.value) {
+          await syncToKnowledgeBase()
+        }
+        const q = `请仅基于该文件给出结构化解读：1) 摘要 2) 关键要点(<=6条) 3) 可交付输出(如清单/步骤/表格建议)。文件名：${props.file.title || props.file.original_filename || ''}`
+        const payload = {
+          project_id: props.file.project || '',
+          query: q,
+          dataset_names: aiDatasetName.value ? [aiDatasetName.value] : [],
+          file_ids: [props.file.id]
+        }
+        const res = await axios.post('/api/ai/query', payload)
+        aiInterpretation.value = res.data?.answer_summary || res.data?.answer || ''
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Interpretation failed'
+      } finally {
+        aiIsInterpreting.value = false
+      }
+    }
     
     onMounted(() => {
       loadPreview()
+      refreshSyncStatus()
     })
     
     return {
@@ -254,7 +370,17 @@ export default {
       downloadFile,
       formatFileSize,
       formatDate,
-      displayMessage
+      displayMessage,
+      aiDatasetName,
+      aiBinding,
+      aiError,
+      aiIsRefreshing,
+      aiIsSyncing,
+      aiIsInterpreting,
+      aiInterpretation,
+      refreshSyncStatus,
+      syncToKnowledgeBase,
+      interpretThisDoc
     }
   }
 }
@@ -572,6 +698,136 @@ export default {
 
 .modal-footer .close-btn:hover {
   background: #5a6268;
+}
+
+.ai-panel {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #e9ecef;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.ai-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ai-title {
+  margin: 0;
+  color: #2c3e50;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.ai-btn {
+  background: rgba(58, 126, 185, 0.12);
+  color: rgb(45, 102, 150);
+}
+
+.ai-btn:hover {
+  background: rgba(58, 126, 185, 0.18);
+}
+
+.ai-btn.secondary {
+  background: #f3f2f1;
+  color: #323130;
+}
+
+.ai-btn.secondary:hover {
+  background: #edebe9;
+}
+
+.ai-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ai-dataset {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ai-dataset label {
+  font-weight: 600;
+  color: #495057;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.ai-input {
+  flex: 1;
+  min-width: 180px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+
+.ai-status {
+  border-top: 1px solid #f0f0f0;
+  padding-top: 10px;
+}
+
+.ai-muted {
+  color: #6c757d;
+}
+
+.ai-status-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.ai-status-row .k {
+  color: #6c757d;
+}
+
+.ai-status-row .v {
+  color: #323130;
+  font-weight: 550;
+  word-break: break-all;
+  text-align: right;
+}
+
+.ai-error {
+  margin-top: 8px;
+  color: #e74c3c;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.ai-answer {
+  margin-top: 12px;
+  border-top: 1px solid #f0f0f0;
+  padding-top: 10px;
+}
+
+.ai-answer-title {
+  margin: 0 0 8px 0;
+  color: #2c3e50;
+  font-size: 0.95rem;
+}
+
+.ai-answer-text {
+  white-space: pre-wrap;
+  color: #323130;
+  line-height: 1.5;
+  font-size: 14px;
 }
 
 /* Responsive */

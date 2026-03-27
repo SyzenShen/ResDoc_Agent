@@ -12,7 +12,7 @@ from file_upload.permission_utils import can_view_or_download_file, can_edit_fil
 from .models import DocumentKnowledgeBinding, AiQueryLog
 from .serializers import DocumentKnowledgeBindingSerializer
 from .services import ragflow_client
-from .services.manifest_utils import build_paths_for_files
+from .services.manifest_utils import build_manifest_items_for_files
 
 
 @api_view(['POST'])
@@ -30,8 +30,8 @@ def sync_document(request):
         return Response({'detail': 'forbidden'}, status=status.HTTP_403_FORBIDDEN)
     doc_hash = f.checksum or ''
     metadata_snapshot = {
-        'name': f.name,
-        'size_bytes': f.size_bytes,
+        'name': f.title or f.original_filename or (getattr(f.file, 'name', '') if f.file else ''),
+        'size_bytes': f.file_size or 0,
         'project': f.project,
         'file_format': f.file_format,
     }
@@ -46,6 +46,11 @@ def sync_document(request):
                 'sync_enabled': True,
             },
         )
+        if not f.file:
+            binding.last_error = 'file has no content'
+            binding.parse_status = 'error'
+            binding.save(update_fields=['last_error', 'parse_status'])
+            return Response({'status': 'error', 'error': binding.last_error}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         up = ragflow_client.upload_file_to_filesystem(f.file.path, dataset_name)
         if up.get('status') != 'ok':
             binding.last_error = up.get('error') or 'upload failed'
@@ -81,9 +86,12 @@ def ai_query(request):
     project_id = (request.data.get('project_id') or '').strip()
     query = (request.data.get('query') or '').strip()
     dataset_names = request.data.get('dataset_names') or []
+    file_ids = request.data.get('file_ids') or []
     files_qs = File.objects.all()
     if project_id:
         files_qs = files_qs.filter(project=project_id)
+    if file_ids:
+        files_qs = files_qs.filter(id__in=[int(x) for x in file_ids if str(x).isdigit()])
     allowed_files = []
     for f in files_qs[:500]:
         if can_view_or_download_file(request.user, f):
@@ -96,12 +104,35 @@ def ai_query(request):
     res = ragflow_client.query_dataset(ds, query, limit=5)
     if res.get('status') != 'ok':
         return Response({'status': 'error', 'error': res.get('error') or 'query failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    citations = []
     cited_ids = []
     for c in res.get('citations') or []:
         doc_id = c.get('document_id') or ''
-        bound = DocumentKnowledgeBinding.objects.filter(ragflow_document_id=doc_id).first()
-        if bound and bound.file in allowed_files:
-            cited_ids.append(bound.file_id)
+        bound = DocumentKnowledgeBinding.objects.select_related('file').filter(ragflow_document_id=doc_id).first()
+        if not bound:
+            continue
+        if bound.file not in allowed_files:
+            continue
+        snippet = (getattr(bound.file, 'description', '') or '').strip()
+        citations.append({
+            'file_id': bound.file_id,
+            'name': getattr(bound.file, 'title', '') or getattr(bound.file, 'original_filename', '') or (getattr(bound.file.file, 'name', '') if bound.file.file else f'file_{bound.file_id}'),
+            'project': getattr(bound.file, 'project', ''),
+            'snippet': snippet[:400] if snippet else '',
+            'preview_url': f'/api/files/{bound.file_id}/preview/',
+        })
+        cited_ids.append(bound.file_id)
+    if not citations:
+        for b in DocumentKnowledgeBinding.objects.select_related('file').filter(file__in=allowed_files).order_by('-updated_at')[:5]:
+            snippet = (getattr(b.file, 'description', '') or '').strip()
+            citations.append({
+                'file_id': b.file_id,
+                'name': getattr(b.file, 'title', '') or getattr(b.file, 'original_filename', '') or (getattr(b.file.file, 'name', '') if b.file.file else f'file_{b.file_id}'),
+                'project': getattr(b.file, 'project', ''),
+                'snippet': snippet[:400] if snippet else '',
+                'preview_url': f'/api/files/{b.file_id}/preview/',
+            })
+            cited_ids.append(b.file_id)
     AiQueryLog.objects.create(
         user=request.user,
         project=project_id,
@@ -109,7 +140,8 @@ def ai_query(request):
         answer_summary=res.get('answer') or '',
         cited_files=cited_ids,
     )
-    return Response({'answer': res.get('answer'), 'cited_file_ids': cited_ids})
+    answer = res.get('answer') or ''
+    return Response({'answer': answer, 'answer_summary': answer, 'cited_file_ids': cited_ids, 'citations': citations})
 
 
 @api_view(['POST'])
@@ -125,7 +157,7 @@ def export_manifest(request):
     for f in files_qs.filter(id__in=selected):
         if can_view_or_download_file(request.user, f):
             files.append(f)
-    paths = build_paths_for_files(files)
+    manifest_items = build_manifest_items_for_files(files)
     AiQueryLog.objects.create(
         user=request.user,
         project=project_id,
@@ -134,7 +166,7 @@ def export_manifest(request):
         cited_files=[f.id for f in files],
         exported_manifest_path='',
     )
-    return Response({'paths': paths})
+    return Response({'manifest': manifest_items})
 
 
 @api_view(['GET'])

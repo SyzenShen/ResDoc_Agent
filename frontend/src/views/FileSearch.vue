@@ -9,6 +9,7 @@
         </div>
       </div>
   <div class="toolbar-actions">
+    <button class="toolbar-btn ghost" @click="openAiSummary">对当前结果做 AI 总结</button>
     <button class="toolbar-btn ghost" @click="clearFilters">Clear Filters</button>
   </div>
 </header>
@@ -294,6 +295,40 @@
       :file="selectedFile"
       @close="closePreview"
     />
+
+    <div v-if="showAiSummaryModal" class="ai-overlay" @click="closeAiSummary">
+      <div class="ai-modal" @click.stop>
+        <div class="ai-modal-header">
+          <h3>科研问答 · 结果总结</h3>
+          <button class="ai-close" @click="closeAiSummary">×</button>
+        </div>
+        <div class="ai-form">
+          <label class="ai-label">Prompt</label>
+          <textarea v-model="aiSummaryPrompt" class="ai-textarea" rows="3" />
+          <div class="ai-actions">
+            <button class="ai-btn primary" @click="runAiSummary" :disabled="aiIsRunning">
+              {{ aiIsRunning ? 'Working…' : '生成总结' }}
+            </button>
+            <button class="ai-btn" @click="closeAiSummary" :disabled="aiIsRunning">Close</button>
+          </div>
+          <div v-if="aiError" class="ai-error">{{ aiError }}</div>
+        </div>
+        <div v-if="aiAnswer" class="ai-answer">
+          <h4>Answer Summary</h4>
+          <div class="ai-answer-text">{{ aiAnswer }}</div>
+        </div>
+        <div v-if="aiCitations.length" class="ai-citations">
+          <h4>依据文件</h4>
+          <div class="ai-citation" v-for="c in aiCitations" :key="c.file_id">
+            <div class="ai-citation-main">
+              <div class="ai-citation-name">{{ c.name }}</div>
+              <div v-if="c.snippet" class="ai-citation-snippet">{{ c.snippet }}</div>
+            </div>
+            <button class="ai-btn" @click="openCitation(c.file_id)">预览</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -302,6 +337,7 @@ import { ref, reactive, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFilesStore } from '../stores/files'
 import FilePreviewModal from '../components/FilePreviewModal.vue'
+import axios from 'axios'
 
 export default {
   name: 'FileSearch',
@@ -357,6 +393,13 @@ export default {
     // 预览相关
     const showPreviewModal = ref(false)
     const selectedFile = ref(null)
+
+    const showAiSummaryModal = ref(false)
+    const aiIsRunning = ref(false)
+    const aiSummaryPrompt = ref('')
+    const aiAnswer = ref('')
+    const aiCitations = ref([])
+    const aiError = ref('')
     
     // 分页
     const currentPage = ref(1)
@@ -455,6 +498,57 @@ export default {
     const closePreview = () => {
       showPreviewModal.value = false
       selectedFile.value = null
+    }
+
+    const openAiSummary = async () => {
+      showAiSummaryModal.value = true
+      aiError.value = ''
+      aiAnswer.value = ''
+      aiCitations.value = []
+      if (!aiSummaryPrompt.value.trim()) {
+        const q = searchQuery.value.trim()
+        const projectHint = selectedFilters.project.length === 1 ? `项目：${selectedFilters.project[0]}` : ''
+        aiSummaryPrompt.value = `请仅基于当前检索结果中的文件元数据与描述信息，进行总结：1) 主题概览 2) 关键文件类型/格式分布 3) 建议下一步(如需要补充哪些材料或应导出哪些文件)。${q ? `检索词：${q}` : ''}${projectHint ? `；${projectHint}` : ''}`
+      }
+      await runAiSummary()
+    }
+
+    const closeAiSummary = () => {
+      if (aiIsRunning.value) return
+      showAiSummaryModal.value = false
+    }
+
+    const runAiSummary = async () => {
+      aiError.value = ''
+      aiAnswer.value = ''
+      aiCitations.value = []
+      const fileIds = (searchResults.results || []).map(x => x.id).filter(Boolean)
+      if (!fileIds.length) {
+        aiError.value = 'No results to summarize'
+        return
+      }
+      const projectId = selectedFilters.project.length === 1 ? selectedFilters.project[0] : ''
+      aiIsRunning.value = true
+      try {
+        const payload = { project_id: projectId, query: aiSummaryPrompt.value.trim(), file_ids: fileIds }
+        const res = await axios.post('/api/ai/query', payload)
+        aiAnswer.value = res.data?.answer_summary || res.data?.answer || ''
+        aiCitations.value = Array.isArray(res.data?.citations) ? res.data.citations : []
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'AI summary failed'
+      } finally {
+        aiIsRunning.value = false
+      }
+    }
+
+    const openCitation = async (fileId) => {
+      if (!fileId) return
+      try {
+        const res = await axios.get(`/api/files/${fileId}/`)
+        showFilePreview(res.data)
+      } catch (err) {
+        aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Failed to open preview'
+      }
     }
     
     const downloadFile = async (file) => {
@@ -576,7 +670,17 @@ export default {
       translateLabel,
       totalCount,
       facetsCount,
-      selectedCount
+      selectedCount,
+      showAiSummaryModal,
+      aiIsRunning,
+      aiSummaryPrompt,
+      aiAnswer,
+      aiCitations,
+      aiError,
+      openAiSummary,
+      closeAiSummary,
+      runAiSummary,
+      openCitation
     }
   }
 }
@@ -1377,6 +1481,165 @@ export default {
   color: var(--text-secondary);
   line-height: 1.6;
   margin: 0;
+}
+
+.ai-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 20;
+}
+
+.ai-modal {
+  width: min(760px, 100%);
+  max-height: 85vh;
+  overflow: auto;
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
+  padding: 18px 20px 20px;
+}
+
+.ai-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ai-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.ai-close {
+  border: none;
+  background: transparent;
+  font-size: 22px;
+  color: rgba(17, 24, 39, 0.7);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.ai-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ai-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(27, 44, 72, 0.18);
+  border-radius: 12px;
+  font-size: 14px;
+  outline: none;
+}
+
+.ai-textarea:focus {
+  border-color: var(--primary, rgb(58, 126, 185));
+  box-shadow: 0 0 0 3px rgba(58, 126, 185, 0.15);
+}
+
+.ai-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.ai-btn {
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(27, 44, 72, 0.18);
+  background: #ffffff;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ai-btn.primary {
+  border-color: rgba(58, 126, 185, 0.6);
+  background: rgba(58, 126, 185, 0.12);
+  color: rgb(45, 102, 150);
+}
+
+.ai-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ai-error {
+  color: #dc2626;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.ai-answer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(27, 44, 72, 0.08);
+}
+
+.ai-answer h4,
+.ai-citations h4 {
+  margin: 0 0 8px 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.ai-answer-text {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.ai-citations {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(27, 44, 72, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-citation {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(27, 44, 72, 0.08);
+  border-radius: 14px;
+  background: rgba(58, 126, 185, 0.04);
+}
+
+.ai-citation-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.ai-citation-snippet {
+  margin-top: 6px;
+  font-size: 13px;
+  color: rgba(17, 24, 39, 0.85);
+  white-space: pre-wrap;
+  line-height: 1.5;
 }
 
 @media (max-width: 1280px) {
