@@ -263,6 +263,9 @@ def org_member_update(request, org_id, member_id):
     role = request.data.get('role')
     if role not in ('owner', 'admin', 'member', 'viewer'):
         return Response({'detail': 'invalid role'}, status=status.HTTP_400_BAD_REQUEST)
+    m.role = role
+    m.save(update_fields=['role'])
+    return Response({'message': 'member updated'}, status=status.HTTP_200_OK)
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -291,9 +294,6 @@ def logo_png(request):
             except Exception:
                 break
     return HttpResponseNotFound('logo not found')
-    m.role = role
-    m.save(update_fields=['role'])
-    return Response({'message': 'member updated'}, status=status.HTTP_200_OK)
 
 
 @api_view(['DELETE'])

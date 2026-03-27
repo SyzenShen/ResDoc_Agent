@@ -21,12 +21,16 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # See https://docs.djangoproject.com/en/2.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = '1ai#)@_az=1a-zwtlq4e4#m#@*^84w#qp&!r+7&822ns_6^70d'
+SECRET_KEY = os.environ.get('SECRET_KEY', '1ai#)@_az=1a-zwtlq4e4#m#@*^84w#qp&!r+7&822ns_6^70d')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get('DEBUG', 'true').lower() == 'true'
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '222.29.189.123']
+_allowed_hosts_raw = os.environ.get('ALLOWED_HOSTS')
+if _allowed_hosts_raw:
+    ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_raw.split(',') if h.strip()]
+else:
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '222.29.189.123']
 
 
 # Application definition
@@ -45,6 +49,7 @@ INSTALLED_APPS = [
     'file_download',
     'authentication',
     'ml_interface',
+    'rag_connector',
 ]
 
 MIDDLEWARE = [
@@ -91,12 +96,31 @@ FILE_UPLOAD_PERMISSIONS = 0o644
 # Database
 # https://docs.djangoproject.com/en/2.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+DB_ENGINE = os.environ.get('DB_ENGINE', 'django.db.backends.postgresql')
+DB_NAME = os.environ.get('DB_NAME', 'metaserve')
+DB_USER = os.environ.get('DB_USER', 'metaserve')
+DB_PASSWORD = os.environ.get('DB_PASSWORD', 'metaserve')
+DB_HOST = os.environ.get('DB_HOST', '127.0.0.1')
+DB_PORT = os.environ.get('DB_PORT', '5432')
+
+if DB_ENGINE.endswith('sqlite3'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': DB_ENGINE,
+            'NAME': DB_NAME,
+            'USER': DB_USER,
+            'PASSWORD': DB_PASSWORD,
+            'HOST': DB_HOST,
+            'PORT': DB_PORT,
+        }
+    }
 
 DATABASE_URL = os.environ.get('DATABASE_URL')
 if DATABASE_URL:
@@ -104,11 +128,11 @@ if DATABASE_URL:
     if u.scheme in ('postgres', 'postgresql'):
         DATABASES['default'] = {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': (u.path or '').lstrip('/') or 'postgres',
-            'USER': u.username or '',
-            'PASSWORD': u.password or '',
-            'HOST': u.hostname or 'localhost',
-            'PORT': str(u.port or 5432),
+            'NAME': (u.path or '').lstrip('/') or DB_NAME,
+            'USER': u.username or DB_USER,
+            'PASSWORD': u.password or DB_PASSWORD,
+            'HOST': u.hostname or DB_HOST,
+            'PORT': str(u.port or DB_PORT),
         }
 
 
@@ -169,7 +193,7 @@ STATICFILES_DIRS = [
 ]
 
 # specify media root for user uploaded files,
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = os.environ.get('MEDIA_ROOT', os.path.join(BASE_DIR, 'media'))
 MEDIA_URL = '/media/'
 
 # Django REST Framework settings
@@ -267,3 +291,17 @@ X_FRAME_OPTIONS = 'SAMEORIGIN'
 # Downloader binary path configuration
 # If not provided via environment, default to the legacy deployment path.
 LND_PATH = os.environ.get('LND_PATH', '/home/mosserver/software/linuxnd')
+
+AI_CONNECTOR_ENABLED = os.environ.get('AI_CONNECTOR_ENABLED', 'false').lower() == 'true'
+RAGFLOW_BASE_URL = os.environ.get('RAGFLOW_BASE_URL', '')
+RAGFLOW_API_KEY = os.environ.get('RAGFLOW_API_KEY', '')
+RAGFLOW_DEFAULT_DATASET = os.environ.get('RAGFLOW_DEFAULT_DATASET', '')
+
+AI_INTEGRATION = {
+    'enabled': AI_CONNECTOR_ENABLED,
+    'ragflow': {
+        'base_url': RAGFLOW_BASE_URL,
+        'api_key': RAGFLOW_API_KEY,
+        'default_dataset': RAGFLOW_DEFAULT_DATASET,
+    }
+}
