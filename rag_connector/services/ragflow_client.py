@@ -51,7 +51,11 @@ def query_dataset(dataset_names: List[str], query: str, limit: int = 5) -> Dict[
     try:
         if _mode() == 'mock':
             citations = [{'document_id': f'mock-doc-{i}', 'score': 1.0 - i * 0.1} for i in range(min(limit, 3))]
-            return {'status': 'ok', 'answer': 'mock-answer', 'citations': citations}
+            ds_part = ','.join([str(x) for x in (dataset_names or []) if str(x)]) or '-'
+            q_part = (query or '').strip().replace('\n', ' ')
+            if len(q_part) > 140:
+                q_part = q_part[:140] + '…'
+            return {'status': 'ok', 'answer': f'mock-answer | ds={ds_part} | q={q_part}', 'citations': citations}
         return {'status': 'ok', 'answer': 'answer', 'citations': []}
     except Exception as exc:
         logger.error('query_dataset failed %s', exc)

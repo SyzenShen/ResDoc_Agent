@@ -152,13 +152,13 @@
           <div class="ai-panel-header">
             <h4 class="ai-title">知识解读</h4>
             <div class="ai-actions">
-              <button class="action-btn ai-btn" @click="syncToKnowledgeBase" :disabled="aiIsSyncing">
+              <button type="button" class="action-btn ai-btn" @click.stop.prevent="syncToKnowledgeBase" :disabled="aiIsSyncing">
                 {{ aiIsSyncing ? 'Syncing…' : '送入知识库' }}
               </button>
-              <button class="action-btn ai-btn secondary" @click="refreshSyncStatus" :disabled="aiIsRefreshing">
+              <button type="button" class="action-btn ai-btn secondary" @click.stop.prevent="refreshSyncStatus" :disabled="aiIsRefreshing">
                 {{ aiIsRefreshing ? 'Refreshing…' : '查看同步状态' }}
               </button>
-              <button class="action-btn ai-btn secondary" @click="interpretThisDoc" :disabled="aiIsInterpreting">
+              <button type="button" class="action-btn ai-btn secondary" @click.stop.prevent="interpretThisDoc" :disabled="aiIsInterpreting">
                 {{ aiIsInterpreting ? 'Working…' : 'AI解读本文档' }}
               </button>
             </div>
@@ -194,6 +194,7 @@
             <h5 class="ai-answer-title">Answer Summary</h5>
             <div class="ai-answer-text">{{ aiInterpretation }}</div>
           </div>
+          <div v-if="aiNotice" class="ai-notice">{{ aiNotice }}</div>
           <div v-if="aiError" class="ai-error">
             {{ aiError }}
           </div>
@@ -248,6 +249,7 @@ export default {
     const aiIsSyncing = ref(false)
     const aiIsInterpreting = ref(false)
     const aiInterpretation = ref('')
+    const aiNotice = ref('')
     
     const closeModal = () => {
       emit('close')
@@ -298,12 +300,14 @@ export default {
         month: 'short',
         day: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        second: '2-digit'
       })
     }
 
     const refreshSyncStatus = async () => {
       aiError.value = ''
+      aiNotice.value = ''
       aiIsRefreshing.value = true
       try {
         const res = await axios.get('/api/ai/bindings', { params: { file_id: props.file.id } })
@@ -312,6 +316,7 @@ export default {
         if (aiBinding.value?.dataset_name) {
           aiDatasetName.value = aiBinding.value.dataset_name
         }
+        aiNotice.value = `已刷新：${new Date().toLocaleTimeString()}`
       } catch (err) {
         aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Failed to fetch sync status'
       } finally {
@@ -321,11 +326,13 @@ export default {
 
     const syncToKnowledgeBase = async () => {
       aiError.value = ''
+      aiNotice.value = ''
       aiIsSyncing.value = true
       try {
         const payload = { file_id: props.file.id, dataset_name: aiDatasetName.value.trim(), parse_type: 'auto' }
         const res = await axios.post('/api/ai/sync-document', payload)
         aiBinding.value = res.data || null
+        aiNotice.value = `已提交同步：${new Date().toLocaleTimeString()}`
       } catch (err) {
         aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Sync failed'
       } finally {
@@ -335,6 +342,7 @@ export default {
 
     const interpretThisDoc = async () => {
       aiError.value = ''
+      aiNotice.value = ''
       aiInterpretation.value = ''
       aiIsInterpreting.value = true
       try {
@@ -350,6 +358,7 @@ export default {
         }
         const res = await axios.post('/api/ai/query', payload)
         aiInterpretation.value = res.data?.answer_summary || res.data?.answer || ''
+        aiNotice.value = `已生成解读：${new Date().toLocaleTimeString()}`
       } catch (err) {
         aiError.value = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Interpretation failed'
       } finally {
@@ -378,6 +387,7 @@ export default {
       aiIsSyncing,
       aiIsInterpreting,
       aiInterpretation,
+      aiNotice,
       refreshSyncStatus,
       syncToKnowledgeBase,
       interpretThisDoc
@@ -807,6 +817,13 @@ export default {
 .ai-error {
   margin-top: 8px;
   color: #e74c3c;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.ai-notice {
+  margin-top: 8px;
+  color: rgba(17, 24, 39, 0.72);
   font-size: 13px;
   white-space: pre-wrap;
 }

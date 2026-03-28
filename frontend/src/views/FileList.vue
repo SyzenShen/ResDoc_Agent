@@ -25,13 +25,13 @@
           </div>
         </div>
         <div class="toolbar-actions-left">
-          <button class="toolbar-btn primary" @click="showUploadDialogHandler">Upload</button>
-          <button class="toolbar-btn primary" @click="showNewFolderDialogHandler">New Folder</button>
-          <button class="toolbar-btn ghost" @click="openAiPanel">科研问答</button>
+          <button type="button" class="toolbar-btn primary" @click="showUploadDialogHandler">Upload</button>
+          <button type="button" class="toolbar-btn primary" @click="showNewFolderDialogHandler">New Folder</button>
+          <button type="button" class="toolbar-btn ghost" @click.stop.prevent="openAiPanel">科研问答</button>
         </div>
       </div>
       <div class="toolbar-actions">
-        <button class="toolbar-refresh" @click="refreshFiles" :disabled="isLoading">Refresh</button>
+        <button type="button" class="toolbar-refresh" @click="refreshFiles" :disabled="isLoading">Refresh</button>
         <div class="view-switch">
           <button :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">List</button>
           <button :class="{ active: viewMode === 'grid' }" @click="setViewMode('grid')">Grid</button>
@@ -112,7 +112,7 @@
         <div class="ai-modal">
           <div class="ai-modal-header">
             <h3>科研问答</h3>
-            <button class="ai-close" @click="closeAiPanel">×</button>
+            <button type="button" class="ai-close" @click.stop.prevent="closeAiPanel">×</button>
           </div>
 
           <div class="ai-form">
@@ -129,10 +129,10 @@
             </div>
 
             <div class="ai-actions">
-              <button class="toolbar-btn primary" @click="submitAiQuery" :disabled="aiIsQuerying || !aiQuestion.trim()">
+              <button type="button" class="toolbar-btn primary" @click.stop.prevent="submitAiQuery" :disabled="aiIsQuerying || !aiQuestion.trim()">
                 {{ aiIsQuerying ? 'Working…' : '提问' }}
               </button>
-              <button class="toolbar-btn ghost" @click="closeAiPanel" :disabled="aiIsQuerying">Close</button>
+              <button type="button" class="toolbar-btn ghost" @click.stop.prevent="closeAiPanel" :disabled="aiIsQuerying">Close</button>
             </div>
 
             <p v-if="aiError" class="ncbi-error">{{ aiError }}</p>
@@ -148,7 +148,7 @@
               <h4>依据文件</h4>
               <div class="ai-export-meta">
                 <span>待导出：{{ exportQueue.length }}</span>
-                <button class="toolbar-btn primary" @click="exportAiManifest" :disabled="exportIsSubmitting || exportQueue.length === 0">
+                <button type="button" class="toolbar-btn primary" @click.stop.prevent="exportAiManifest" :disabled="exportIsSubmitting || exportQueue.length === 0">
                   {{ exportIsSubmitting ? 'Exporting…' : '导出相关资料清单' }}
                 </button>
               </div>
@@ -160,8 +160,8 @@
                 <div v-if="c.snippet" class="ai-citation-snippet">{{ c.snippet }}</div>
               </div>
               <div class="ai-citation-actions">
-                <button class="toolbar-btn ghost" @click="openCitationPreview(c)">预览</button>
-                <button class="toolbar-btn ghost" @click="toggleExportQueue(c)">
+                <button type="button" class="toolbar-btn ghost" @click.stop.prevent="openCitationPreview(c)">预览</button>
+                <button type="button" class="toolbar-btn ghost" @click.stop.prevent="toggleExportQueue(c)">
                   {{ isInExportQueue(c.file_id) ? '移除清单' : '加入清单' }}
                 </button>
               </div>
@@ -188,7 +188,7 @@
           <strong>Success</strong>
           <span>{{ successMessage }}</span>
         </div>
-        <button class="toast-close" @click="successMessage = ''">×</button>
+        <button type="button" class="toast-close" @click="successMessage = ''">×</button>
       </div>
     </Transition>
   </div>

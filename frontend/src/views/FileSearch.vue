@@ -9,8 +9,8 @@
         </div>
       </div>
   <div class="toolbar-actions">
-    <button class="toolbar-btn ghost" @click="openAiSummary">对当前结果做 AI 总结</button>
-    <button class="toolbar-btn ghost" @click="clearFilters">Clear Filters</button>
+    <button type="button" class="toolbar-btn ghost" @click.stop.prevent="openAiSummary">对当前结果做 AI 总结</button>
+    <button type="button" class="toolbar-btn ghost" @click.stop.prevent="clearFilters">Clear Filters</button>
   </div>
 </header>
 
@@ -300,16 +300,16 @@
       <div class="ai-modal" @click.stop>
         <div class="ai-modal-header">
           <h3>科研问答 · 结果总结</h3>
-          <button class="ai-close" @click="closeAiSummary">×</button>
+          <button type="button" class="ai-close" @click.stop.prevent="closeAiSummary">×</button>
         </div>
         <div class="ai-form">
           <label class="ai-label">Prompt</label>
           <textarea v-model="aiSummaryPrompt" class="ai-textarea" rows="3" />
           <div class="ai-actions">
-            <button class="ai-btn primary" @click="runAiSummary" :disabled="aiIsRunning">
+            <button type="button" class="ai-btn primary" @click.stop.prevent="runAiSummary" :disabled="aiIsRunning">
               {{ aiIsRunning ? 'Working…' : '生成总结' }}
             </button>
-            <button class="ai-btn" @click="closeAiSummary" :disabled="aiIsRunning">Close</button>
+            <button type="button" class="ai-btn" @click.stop.prevent="closeAiSummary" :disabled="aiIsRunning">Close</button>
           </div>
           <div v-if="aiError" class="ai-error">{{ aiError }}</div>
         </div>
@@ -324,7 +324,7 @@
               <div class="ai-citation-name">{{ c.name }}</div>
               <div v-if="c.snippet" class="ai-citation-snippet">{{ c.snippet }}</div>
             </div>
-            <button class="ai-btn" @click="openCitation(c.file_id)">预览</button>
+            <button type="button" class="ai-btn" @click.stop.prevent="openCitation(c.file_id)">预览</button>
           </div>
         </div>
       </div>
